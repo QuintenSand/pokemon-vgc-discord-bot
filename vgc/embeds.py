@@ -1,0 +1,146 @@
+"""Discord embed builders — one embed per command, kept scannable."""
+
+from typing import Dict, List, Tuple
+
+import discord
+
+from .calc import hp_at_50, speed_tiers, stat_at_50
+from .pokeapi import display_name
+from .typechart import group_by_multiplier
+
+TYPE_COLORS = {
+    "normal": 0xA8A77A, "fire": 0xEE8130, "water": 0x6390F0,
+    "electric": 0xF7D02C, "grass": 0x7AC74C, "ice": 0x96D9D6,
+    "fighting": 0xC22E28, "poison": 0xA33EA1, "ground": 0xE2BF65,
+    "flying": 0xA98FF3, "psychic": 0xF95587, "bug": 0xA6B91A,
+    "rock": 0xB6A136, "ghost": 0x735797, "dragon": 0x6F35FC,
+    "dark": 0x705746, "steel": 0xB7B7CE, "fairy": 0xD685AD,
+}
+
+STAT_LABELS = {
+    "hp": "HP", "attack": "Atk", "defense": "Def",
+    "special-attack": "SpA", "special-defense": "SpD", "speed": "Spe",
+}
+
+MULTIPLIER_LABELS = [
+    (4.0, "Weak (4x)"),
+    (2.0, "Weak (2x)"),
+    (0.5, "Resists (1/2x)"),
+    (0.25, "Resists (1/4x)"),
+    (0.0, "Immune (0x)"),
+]
+
+
+def _base_stats(pokemon: dict) -> Dict[str, int]:
+    return {entry["stat"]["name"]: entry["base_stat"] for entry in pokemon["stats"]}
+
+
+def _types(pokemon: dict) -> List[str]:
+    return [entry["type"]["name"] for entry in pokemon["types"]]
+
+
+def _sprite(pokemon: dict) -> str:
+    sprites = pokemon["sprites"]
+    official = sprites.get("other", {}).get("official-artwork", {}).get("front_default")
+    return official or sprites.get("front_default") or ""
+
+
+def _color(pokemon: dict) -> int:
+    return TYPE_COLORS.get(_types(pokemon)[0], 0x99AAB5)
+
+
+def _stat_bar(value: int, max_value: int = 255, width: int = 10) -> str:
+    filled = round(value / max_value * width)
+    return "▰" * filled + "▱" * (width - filled)
+
+
+def dex_embed(pokemon: dict) -> discord.Embed:
+    stats = _base_stats(pokemon)
+    types = _types(pokemon)
+
+    embed = discord.Embed(
+        title=f"{display_name(pokemon['name'])}  #{pokemon['id']}",
+        color=_color(pokemon),
+    )
+    embed.set_thumbnail(url=_sprite(pokemon))
+
+    embed.add_field(
+        name="Type",
+        value=" / ".join(t.title() for t in types),
+        inline=True,
+    )
+
+    abilities = []
+    for entry in pokemon["abilities"]:
+        name = display_name(entry["ability"]["name"])
+        abilities.append(f"{name} *(hidden)*" if entry["is_hidden"] else name)
+    embed.add_field(name="Abilities", value="\n".join(abilities), inline=True)
+
+    lines = []
+    for key, label in STAT_LABELS.items():
+        value = stats[key]
+        lines.append(f"`{label} {value:>3}` {_stat_bar(value)}")
+    lines.append(f"`BST {sum(stats.values()):>3}`")
+    embed.add_field(name="Base Stats", value="\n".join(lines), inline=False)
+
+    base_speed = stats["speed"]
+    embed.set_footer(
+        text=f"Lv. 50 speed: {stat_at_50(base_speed, 31, 0, 1.0)} neutral / "
+        f"{stat_at_50(base_speed, 31, 252, 1.1)} max — try /speed for tiers"
+    )
+    return embed
+
+
+def speed_embed(pokemon: dict) -> discord.Embed:
+    base_speed = _base_stats(pokemon)["speed"]
+    embed = discord.Embed(
+        title=f"{display_name(pokemon['name'])} — Speed Tiers (Lv. 50)",
+        description=f"Base Speed: **{base_speed}**",
+        color=_color(pokemon),
+    )
+    embed.set_thumbnail(url=_sprite(pokemon))
+    lines = [f"`{value:>3}` {label}" for label, value in speed_tiers(base_speed)]
+    embed.add_field(name="Benchmarks", value="\n".join(lines), inline=False)
+    return embed
+
+
+def weakness_embed(pokemon: dict, multipliers: Dict[str, float]) -> discord.Embed:
+    types = _types(pokemon)
+    embed = discord.Embed(
+        title=f"{display_name(pokemon['name'])} — Type Matchups",
+        description="Type: " + " / ".join(t.title() for t in types),
+        color=_color(pokemon),
+    )
+    embed.set_thumbnail(url=_sprite(pokemon))
+
+    groups = group_by_multiplier(multipliers)
+    for mult, label in MULTIPLIER_LABELS:
+        names = groups.get(mult)
+        if names:
+            embed.add_field(
+                name=label,
+                value=", ".join(t.title() for t in sorted(names)),
+                inline=False,
+            )
+    if len(embed.fields) == 0:
+        embed.add_field(name="Neutral", value="Takes neutral damage from everything.")
+    return embed
+
+
+def bulk_embed(pokemon: dict) -> discord.Embed:
+    """Quick defensive reference: HP/Def/SpD spreads at level 50."""
+    stats = _base_stats(pokemon)
+    embed = discord.Embed(
+        title=f"{display_name(pokemon['name'])} — Bulk (Lv. 50)",
+        color=_color(pokemon),
+    )
+    embed.set_thumbnail(url=_sprite(pokemon))
+
+    rows: List[Tuple[str, str]] = [
+        ("HP", f"`{hp_at_50(stats['hp'], 31, 0)}` (0 EV) → `{hp_at_50(stats['hp'], 31, 252)}` (252 EV)"),
+        ("Defense", f"`{stat_at_50(stats['defense'], 31, 0, 1.0)}` (0 EV) → `{stat_at_50(stats['defense'], 31, 252, 1.1)}` (252 EV, +nature)"),
+        ("Sp. Def", f"`{stat_at_50(stats['special-defense'], 31, 0, 1.0)}` (0 EV) → `{stat_at_50(stats['special-defense'], 31, 252, 1.1)}` (252 EV, +nature)"),
+    ]
+    for name, value in rows:
+        embed.add_field(name=name, value=value, inline=False)
+    return embed
