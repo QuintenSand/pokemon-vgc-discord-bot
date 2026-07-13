@@ -1,10 +1,12 @@
 """Pokemon VGC Discord bot — fast, clean lookups for VGC players.
 
 Commands:
-  /dex <pokemon>    overview: types, abilities, base stats
-  /speed <pokemon>  level-50 speed tiers (min/max/scarf/tailwind)
-  /weak <pokemon>   defensive type matchups
-  /bulk <pokemon>   level-50 HP/Def/SpD ranges
+  /dex <pokemon>       overview: types, abilities, base stats
+  /speed <pokemon>     level-50 speed tiers (min/max/scarf/tailwind)
+  /weak <pokemon>      defensive type matchups
+  /bulk <pokemon>      level-50 HP/Def/SpD ranges
+  /usage <pokemon>     Smogon VGC usage: items, moves, spreads, Tera, teammates
+  /compare <a> <b>     side-by-side level-50 speed comparison
 """
 
 import asyncio
@@ -18,6 +20,7 @@ from dotenv import load_dotenv
 
 from vgc import embeds
 from vgc.pokeapi import NotFoundError, PokeAPI, PokeAPIError, display_name, normalize_name
+from vgc.smogon import SmogonError, SmogonStats, squash
 from vgc.typechart import defensive_multipliers
 
 load_dotenv()
@@ -30,9 +33,14 @@ class VGCBot(discord.Client):
         super().__init__(intents=discord.Intents.default())
         self.tree = app_commands.CommandTree(self)
         self.api = PokeAPI()
+        self.smogon = SmogonStats(self.api)
 
     async def setup_hook(self) -> None:
         await self.api.start()
+        await self.smogon.start()
+        # Usage stats are a big download; warm them up in the background so
+        # the first /usage doesn't have to wait.
+        self._smogon_prefetch = asyncio.create_task(self._prefetch_smogon())
         dev_guild_id = os.getenv("DEV_GUILD_ID")
         if dev_guild_id:
             guild = discord.Object(id=int(dev_guild_id))
@@ -43,7 +51,14 @@ class VGCBot(discord.Client):
             await self.tree.sync()
             log.info("Commands synced globally (may take up to an hour)")
 
+    async def _prefetch_smogon(self) -> None:
+        try:
+            await self.smogon.ensure_loaded()
+        except Exception:
+            log.exception("Prefetching Smogon usage stats failed; will retry on demand")
+
     async def close(self) -> None:
+        await self.smogon.close()
         await self.api.close()
         await super().close()
 
@@ -132,6 +147,65 @@ async def bulk(interaction: discord.Interaction, pokemon: str) -> None:
     data = await fetch_or_report(interaction, pokemon)
     if data:
         await interaction.followup.send(embed=embeds.bulk_embed(data))
+
+
+async def usage_autocomplete(
+    interaction: discord.Interaction, current: str
+) -> List[app_commands.Choice[str]]:
+    """Autocomplete from the mons actually in the current usage stats,
+    best-ranked first. Falls back to the full dex list before stats load."""
+    if not bot.smogon.loaded:
+        return await pokemon_autocomplete(interaction, current)
+    query = squash(current)
+    matches = [n for n in bot.smogon.names_by_usage if query in squash(n)][:25]
+    return [app_commands.Choice(name=n, value=n) for n in matches]
+
+
+@bot.tree.command(name="usage", description="Smogon VGC usage: items, moves, spreads, Tera types, teammates")
+@app_commands.describe(pokemon="Which Pokémon to look up")
+@app_commands.autocomplete(pokemon=usage_autocomplete)
+async def usage(interaction: discord.Interaction, pokemon: str) -> None:
+    await interaction.response.defer()
+    try:
+        await bot.smogon.ensure_loaded()
+    except (SmogonError, asyncio.TimeoutError, OSError):
+        log.exception("Loading Smogon stats failed")
+        await interaction.followup.send(
+            "Couldn't reach Smogon's usage stats right now — try again in a bit."
+        )
+        return
+    entry = bot.smogon.lookup(pokemon)
+    if entry is None:
+        await interaction.followup.send(
+            f"No usage data for **{pokemon}** in the current format "
+            f"({bot.smogon.meta['format']}) — it may not be legal or just unused."
+        )
+        return
+    # Sprite/color are nice-to-have; don't fail the command over them.
+    sprite_url, color = "", 0x99AAB5
+    try:
+        data = await bot.api.get_pokemon(entry["name"])
+        sprite_url = embeds._sprite(data)
+        color = embeds._color(data)
+    except (PokeAPIError, asyncio.TimeoutError, OSError):
+        pass
+    await interaction.followup.send(
+        embed=embeds.usage_embed(entry, bot.smogon.meta, sprite_url, color)
+    )
+
+
+@bot.tree.command(name="compare", description="Side-by-side level-50 speed comparison of two Pokémon")
+@app_commands.describe(first="First Pokémon", second="Second Pokémon")
+@app_commands.autocomplete(first=pokemon_autocomplete, second=pokemon_autocomplete)
+async def compare(interaction: discord.Interaction, first: str, second: str) -> None:
+    await interaction.response.defer()
+    data_a = await fetch_or_report(interaction, first)
+    if data_a is None:
+        return
+    data_b = await fetch_or_report(interaction, second)
+    if data_b is None:
+        return
+    await interaction.followup.send(embed=embeds.compare_embed(data_a, data_b))
 
 
 def main() -> None:

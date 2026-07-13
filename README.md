@@ -13,6 +13,8 @@ instant.
 | `/speed <pokemon>` | Level-50 speed tiers: min, neutral, max, Choice Scarf, Tailwind |
 | `/weak <pokemon>` | Defensive type matchups: 4x/2x weaknesses, resists, immunities |
 | `/bulk <pokemon>` | Level-50 HP / Defense / Sp. Def ranges (0 EV → 252 EV) |
+| `/usage <pokemon>` | Smogon VGC usage: rank, items, abilities, moves, spreads, Tera types, teammates |
+| `/compare <a> <b>` | Side-by-side level-50 speed tiers with an "who outspeeds" verdict |
 
 Every command has **autocomplete** — start typing and pick from the list.
 Common shorthand also works (`landorus-t`, `rotom-w`, `urshifu-rapid`, ...).
@@ -53,13 +55,18 @@ Common shorthand also works (`landorus-t`, `rotom-w`, `urshifu-rapid`, ...).
 ```
 bot.py            entry point + slash commands
 vgc/pokeapi.py    async PokéAPI client, caching, name aliases
+vgc/smogon.py     Smogon usage-stats client (auto-detects latest month/format)
 vgc/calc.py       level-50 stat math (speed tiers, bulk ranges)
 vgc/typechart.py  defensive type-matchup math
 vgc/embeds.py     Discord embed builders
 ```
 
+`/usage` automatically uses the newest month and the newest VGC regulation
+published on [smogon.com/stats](https://www.smogon.com/stats/), at the highest
+rating cutoff available. The download happens once at startup (in the
+background) and is cached until the bot restarts.
+
 ## Ideas for later
 
-- `/usage <pokemon>` — common items/moves/spreads from Smogon usage stats
-- `/compare <a> <b>` — side-by-side speed comparison
 - Damage calc shortcuts
+- `/coverage <type> ...` — offensive coverage checker

@@ -127,6 +127,67 @@ def weakness_embed(pokemon: dict, multipliers: Dict[str, float]) -> discord.Embe
     return embed
 
 
+def usage_embed(entry: Dict, meta: Dict, sprite_url: str = "", color: int = 0x99AAB5) -> discord.Embed:
+    """Smogon usage summary for one pokemon."""
+    embed = discord.Embed(
+        title=f"{entry['name']} — Usage #{entry['rank']}",
+        description=f"Used in **{entry['usage']:.1f}%** of teams "
+        f"({entry['raw_count']:,} raw entries)",
+        color=color,
+    )
+    if sprite_url:
+        embed.set_thumbnail(url=sprite_url)
+
+    def fmt(pairs) -> str:
+        return "\n".join(f"{name} — {pct:.1f}%" for name, pct in pairs) or "—"
+
+    embed.add_field(name="Items", value=fmt(entry["items"]), inline=True)
+    embed.add_field(name="Abilities", value=fmt(entry["abilities"]), inline=True)
+    if entry["tera"]:
+        embed.add_field(name="Tera Types", value=fmt(entry["tera"]), inline=True)
+    embed.add_field(name="Moves", value=fmt(entry["moves"]), inline=True)
+    embed.add_field(
+        name="Spreads",
+        value="\n".join(f"`{spread}` — {pct:.1f}%" for spread, pct in entry["spreads"]) or "—",
+        inline=True,
+    )
+    if entry["teammates"]:
+        embed.add_field(name="Common Teammates", value="\n".join(entry["teammates"]), inline=True)
+
+    embed.set_footer(
+        text=f"{meta['format']} · {meta['month']} · {meta['cutoff']}+ rating · "
+        f"{meta['battles']:,} battles (Smogon)"
+    )
+    return embed
+
+
+def compare_embed(pokemon_a: dict, pokemon_b: dict) -> discord.Embed:
+    """Side-by-side level-50 speed comparison."""
+    name_a = display_name(pokemon_a["name"])
+    name_b = display_name(pokemon_b["name"])
+    base_a = _base_stats(pokemon_a)["speed"]
+    base_b = _base_stats(pokemon_b)["speed"]
+
+    if base_a == base_b:
+        verdict = f"Speed tie at equal investment (base {base_a})."
+    else:
+        fast, slow = (name_a, name_b) if base_a > base_b else (name_b, name_a)
+        fast_max = stat_at_50(max(base_a, base_b), 31, 252, 1.1)
+        slow_max = stat_at_50(min(base_a, base_b), 31, 252, 1.1)
+        verdict = f"**{fast}** outspeeds **{slow}** at equal investment ({fast_max} vs {slow_max} at max)."
+
+    embed = discord.Embed(
+        title=f"{name_a} vs {name_b} — Speed (Lv. 50)",
+        description=verdict,
+        color=_color(pokemon_a if base_a >= base_b else pokemon_b),
+    )
+    embed.set_thumbnail(url=_sprite(pokemon_a if base_a >= base_b else pokemon_b))
+    for name, base in ((name_a, base_a), (name_b, base_b)):
+        lines = [f"`{value:>3}` {label}" for label, value in speed_tiers(base)]
+        embed.add_field(name=f"{name} (base {base})", value="\n".join(lines), inline=True)
+    return embed
+
+
 def bulk_embed(pokemon: dict) -> discord.Embed:
     """Quick defensive reference: HP/Def/SpD spreads at level 50."""
     stats = _base_stats(pokemon)
