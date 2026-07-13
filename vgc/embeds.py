@@ -284,6 +284,53 @@ def damage_embed(
     return embed
 
 
+def team_embed(
+    team_names: List[str],
+    results: List[Dict],
+    meta_label: str,
+) -> discord.Embed:
+    """Matchup report of a team vs the top meta threats.
+    results: [{'name', 'status', 'gaps'}] ordered by threat usage."""
+    covered = [r for r in results if r["status"] == "covered"]
+    shaky = [r for r in results if r["status"] == "shaky"]
+    problems = [r for r in results if r["status"] == "problem"]
+
+    score = len(covered) + 0.5 * len(shaky)
+    total = len(results)
+    if total and score / total >= 0.75:
+        color, grade = 0x57F287, "Solid"
+    elif total and score / total >= 0.5:
+        color, grade = 0xFEE75C, "Decent"
+    else:
+        color, grade = 0xED4245, "Risky"
+
+    embed = discord.Embed(
+        title="Team check: " + " / ".join(team_names),
+        description=(
+            f"**{grade}** — fully covers **{len(covered)}/{total}** of the "
+            f"most-used mons in {meta_label}."
+        ),
+        color=color,
+    )
+    if covered:
+        embed.add_field(
+            name=f"✅ Covered ({len(covered)})",
+            value=", ".join(r["name"] for r in covered),
+            inline=False,
+        )
+    for label, group in (("⚠️ Shaky", shaky), ("❌ Problems", problems)):
+        if group:
+            lines = [f"{r['name']} — {', '.join(r['gaps'])}" for r in group]
+            embed.add_field(
+                name=f"{label} ({len(group)})", value="\n".join(lines), inline=False
+            )
+    embed.set_footer(
+        text="Covered = SE hit + switch-in never hit SE by its usual moves + "
+        "faster mon. Offense from STAB types · abilities/items ignored"
+    )
+    return embed
+
+
 def bulk_embed(pokemon: dict) -> discord.Embed:
     """Quick defensive reference: HP/Def/SpD spreads at level 50."""
     stats = _base_stats(pokemon)

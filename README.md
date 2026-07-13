@@ -24,6 +24,7 @@ repeat lookups are instant.
 | `/compare <a> <b>` | Side-by-side level-50 speed tiers with a "who outspeeds" verdict |
 | `/coverage <t1> [t2-t4]` | Offensive coverage vs the 18-type chart, plus which top meta mons resist all of it |
 | `/damage <atk> <move> <def>` | Quick level-50 damage calc: ranges + KO verdicts vs 0 SP and max bulk |
+| `/team <p1> <p2> [p3-p6]` | Matchup check of your team vs the top 15 meta mons: SE coverage, switch-ins vs their real movesets, speed |
 
 Every command has **autocomplete** — start typing and pick from the list.
 Common shorthand also works (`landorus-t`, `rotom-w`, `urshifu-rapid`, ...).

@@ -11,6 +11,7 @@ Commands:
   /compare <a> <b>          side-by-side level-50 speed comparison
   /coverage <t1> [t2-t4]    offensive coverage vs the type chart + meta
   /damage <atk> <move> <def> quick level-50 damage calc with KO verdicts
+  /team <p1..p6>            team matchup check vs the top meta mons
 """
 
 import asyncio
@@ -22,7 +23,7 @@ import discord
 from discord import app_commands
 from dotenv import load_dotenv
 
-from vgc import embeds
+from vgc import embeds, teamcheck
 from vgc.calc import MAX_SP_PER_STAT, hp_at_50, stat_at_50
 from vgc.damage import SPREAD_TARGETS, damage_range, ko_verdict
 from vgc.pokeapi import NotFoundError, PokeAPI, PokeAPIError, display_name, normalize_name
@@ -365,6 +366,74 @@ async def damage(interaction: discord.Interaction, attacker: str, move: str, def
     await interaction.followup.send(
         embed=embeds.damage_embed(atk_data, def_data, display_name(move_data["name"]),
                                   move_info, scenarios)
+    )
+
+
+TEAM_CHECK_THREATS = 15
+
+
+@bot.tree.command(name="team", description="How well does your team match up into the current meta's top mons?")
+@app_commands.describe(
+    pokemon1="Team member 1", pokemon2="Team member 2", pokemon3="Team member 3",
+    pokemon4="Team member 4", pokemon5="Team member 5", pokemon6="Team member 6",
+)
+@app_commands.autocomplete(
+    pokemon1=pokemon_autocomplete, pokemon2=pokemon_autocomplete,
+    pokemon3=pokemon_autocomplete, pokemon4=pokemon_autocomplete,
+    pokemon5=pokemon_autocomplete, pokemon6=pokemon_autocomplete,
+)
+async def team(
+    interaction: discord.Interaction,
+    pokemon1: str,
+    pokemon2: str,
+    pokemon3: Optional[str] = None,
+    pokemon4: Optional[str] = None,
+    pokemon5: Optional[str] = None,
+    pokemon6: Optional[str] = None,
+) -> None:
+    await interaction.response.defer()
+    names = list(dict.fromkeys(
+        n for n in (pokemon1, pokemon2, pokemon3, pokemon4, pokemon5, pokemon6) if n
+    ))
+    try:
+        await bot.smogon.ensure_loaded()
+    except (SmogonError, asyncio.TimeoutError, OSError):
+        log.exception("Loading Smogon stats failed")
+        await interaction.followup.send(
+            "Couldn't reach Smogon's usage stats right now — try again in a bit."
+        )
+        return
+
+    members = []
+    for name in names:
+        data = await fetch_or_report(interaction, name)
+        if data is None:
+            return
+        members.append(data)
+
+    threats = []
+    for threat_name in bot.smogon.names_by_usage:
+        entry = bot.smogon.lookup(threat_name)
+        # top 4 moves ~ one real set; using all 6 overstates its coverage
+        moves = [m for m, _ in entry["moves"][:4]] if entry else []
+        threats.append({"name": threat_name, "moves": moves})
+        if len(threats) >= TEAM_CHECK_THREATS:
+            break
+
+    try:
+        results = await teamcheck.analyze_team(bot.api, members, threats)
+    except (PokeAPIError, asyncio.TimeoutError, OSError):
+        log.exception("Team analysis failed")
+        await interaction.followup.send(
+            "PokéAPI seems to be having trouble right now — try again in a moment."
+        )
+        return
+    if not results:
+        await interaction.followup.send("Couldn't analyze any meta threats right now.")
+        return
+    team_names = [display_name(m["name"]) for m in members]
+    await interaction.followup.send(
+        embed=embeds.team_embed(team_names, results, bot.smogon.meta["format"])
     )
 
 
