@@ -1,8 +1,10 @@
-"""Client for Smogon's monthly VGC usage stats (chaos JSON dumps).
+"""Client for Smogon's monthly Pokemon Champions VGC usage stats.
 
-Discovers the newest month and VGC format on www.smogon.com/stats, downloads
-the chaos file once and keeps a compact, pre-formatted summary per pokemon
-in memory.
+Discovers the newest month and Champions VGC regulation on
+www.smogon.com/stats, downloads the chaos dump once and keeps a compact,
+pre-formatted summary per pokemon in memory. Also downloads the plain
+usage table (tiny) to know the full pool of mons seen in the format,
+which doubles as the bot's legality roster.
 """
 
 import asyncio
@@ -19,7 +21,8 @@ log = logging.getLogger("vgc-bot.smogon")
 STATS_URL = "https://www.smogon.com/stats"
 
 MONTH_RE = re.compile(r'href="(\d{4}-\d{2})/"')
-FORMAT_RE = re.compile(r'href="gen(\d+)vgc(\d{4})(?:reg([a-z]))?(bo3)?-(\d+)\.txt"')
+FORMAT_RE = re.compile(r'href="gen(\d+)championsvgc(\d{4})(?:reg([a-z]+?))?(bo3)?-(\d+)\.txt"')
+ROSTER_ROW_RE = re.compile(r"^\s*\|\s*\d+\s*\|\s*(\S[^|]*?)\s*\|", re.MULTILINE)
 
 MONTH_NAMES = [
     "January", "February", "March", "April", "May", "June",
@@ -62,6 +65,8 @@ class SmogonStats:
         self._lock = asyncio.Lock()
         self._entries: Dict[str, Dict[str, Any]] = {}  # squashed name -> summary
         self._names_by_usage: List[str] = []  # smogon display names, best first
+        self._roster: List[str] = []  # every mon seen in the format, by rank
+        self._roster_keys: set = set()  # squashed roster names
         self.meta: Dict[str, Any] = {}
         self._display_lookup: Dict[str, str] = {}  # squashed id -> display name
 
@@ -83,6 +88,31 @@ class SmogonStats:
     @property
     def names_by_usage(self) -> List[str]:
         return self._names_by_usage
+
+    @property
+    def roster(self) -> List[str]:
+        """Every mon seen in the current Champions format, ordered by usage."""
+        return self._roster
+
+    def in_roster(self, raw_name: str) -> bool:
+        """Whether a (PokeAPI- or Smogon-style) name is in the current format.
+        Returns True when the roster hasn't loaded — never block on missing data."""
+        if not self._roster_keys:
+            return True
+        return self._match(squash(normalize_name(raw_name)), self._roster_keys) is not None
+
+    @staticmethod
+    def _match(query: str, keys) -> Optional[str]:
+        """Exact squashed match, else the longest prefix-compatible key
+        (PokeAPI 'ogerpon-wellspring-mask' vs Smogon 'Ogerpon-Wellspring')."""
+        if query in keys:
+            return query
+        best = None
+        for key in keys:
+            if query.startswith(key) or key.startswith(query):
+                if best is None or len(key) > len(best):
+                    best = key
+        return best
 
     async def _get_text(self, url: str) -> str:
         assert self._session is not None, "SmogonStats.start() was not called"
@@ -116,7 +146,11 @@ class SmogonStats:
         # Prefer bo1 (bigger sample); fall back to bo3 if that's all there is.
         per_key = candidates[best_key]
         is_bo3 = False if False in per_key else True
-        fmt = f"gen{gen}vgc{year}" + (f"reg{reg}" if reg else "") + ("bo3" if is_bo3 else "")
+        fmt = (
+            f"gen{gen}championsvgc{year}"
+            + (f"reg{reg}" if reg else "")
+            + ("bo3" if is_bo3 else "")
+        )
         return fmt, per_key[is_bo3]
 
     async def _load_display_lookup(self) -> None:
@@ -157,12 +191,27 @@ class SmogonStats:
                 except SmogonError:
                     continue
                 self._build_entries(month, chaos)
+                await self._load_roster(month, fmt)
                 log.info(
                     "Loaded Smogon stats: %s %s (cutoff %s, %s battles)",
                     month, fmt, cutoff, self.meta.get("battles"),
                 )
                 return
-            raise SmogonError("No usable VGC chaos file found in recent months")
+            raise SmogonError(
+                "No usable Champions VGC chaos file found in recent months"
+            )
+
+    async def _load_roster(self, month: str, fmt: str) -> None:
+        """The 0-rating usage table lists every mon that appeared in the
+        format that month — our best proxy for the legal Champions roster."""
+        try:
+            table = await self._get_text(f"{STATS_URL}/{month}/{fmt}-0.txt")
+        except SmogonError:
+            log.warning("Roster table unavailable; legality checks disabled")
+            return
+        names = ROSTER_ROW_RE.findall(table)
+        self._roster = names
+        self._roster_keys = {squash(n) for n in names}
 
     def _build_entries(self, month: str, chaos: Dict[str, Any]) -> None:
         info = chaos["info"]
@@ -200,7 +249,12 @@ class SmogonStats:
                 "abilities": [(self._display(k), p) for k, p in top(mon["Abilities"], 3)],
                 "items": [(self._display(k), p) for k, p in top(mon["Items"], 5)],
                 "moves": [(self._display(k), p) for k, p in top(mon["Moves"], 6)],
-                "tera": [(k.title(), p) for k, p in top(mon.get("Tera Types", {}), 4)],
+                # Champions has no Terastal; its data says {'Nothing': 100%}.
+                "tera": [
+                    (k.title(), p)
+                    for k, p in top(mon.get("Tera Types", {}), 4)
+                    if k.lower() != "nothing"
+                ],
                 "spreads": spreads,
                 "teammates": [name for name, _ in teammates[:5]],
             }
@@ -208,13 +262,13 @@ class SmogonStats:
 
     @staticmethod
     def _format_label(metagame: str) -> str:
-        m = re.match(r"gen(\d+)vgc(\d{4})(?:reg([a-z]))?(bo3)?", metagame)
+        m = re.match(r"gen(\d+)championsvgc(\d{4})(?:reg([a-z]+?))?(bo3)?$", metagame)
         if not m:
             return metagame
         gen, year, reg, bo3 = m.groups()
-        label = f"VGC {year}"
+        label = f"Champions VGC {year}"
         if reg:
-            label += f" Reg {reg.upper()}"
+            label += " Reg " + "-".join(reg.upper())
         if bo3:
             label += " (Bo3)"
         return label
@@ -222,12 +276,5 @@ class SmogonStats:
     def lookup(self, raw_name: str) -> Optional[Dict[str, Any]]:
         """Find a pokemon's usage summary, tolerant of form-name differences
         (PokeAPI 'ogerpon-wellspring-mask' vs Smogon 'Ogerpon-Wellspring')."""
-        query = squash(normalize_name(raw_name))
-        if query in self._entries:
-            return self._entries[query]
-        best = None
-        for key, entry in self._entries.items():
-            if query.startswith(key) or key.startswith(query):
-                if best is None or len(key) > len(best[0]):
-                    best = (key, entry)
-        return best[1] if best else None
+        key = self._match(squash(normalize_name(raw_name)), self._entries)
+        return self._entries[key] if key else None

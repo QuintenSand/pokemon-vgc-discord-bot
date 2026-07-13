@@ -31,6 +31,11 @@ ALIASES = {
     "kyurem-w": "kyurem-white",
     "necrozma-dm": "necrozma-dusk",
     "necrozma-dw": "necrozma-dawn",
+    "necrozma-dusk-mane": "necrozma-dusk",
+    "necrozma-dawn-wings": "necrozma-dawn",
+    "tauros-paldea-combat": "tauros-paldea-combat-breed",
+    "tauros-paldea-blaze": "tauros-paldea-blaze-breed",
+    "tauros-paldea-aqua": "tauros-paldea-aqua-breed",
     "calyrex-ice": "calyrex-ice",
     "calyrex-shadow": "calyrex-shadow",
     "zacian-c": "zacian-crowned",
@@ -95,6 +100,7 @@ class PokeAPI:
         self._session: Optional[aiohttp.ClientSession] = None
         self._cache: Dict[str, Any] = {}
         self._all_names: List[str] = []
+        self._move_names: List[str] = []
 
     async def start(self) -> None:
         self._session = aiohttp.ClientSession(
@@ -111,6 +117,10 @@ class PokeAPI:
     @property
     def all_names(self) -> List[str]:
         return self._all_names
+
+    @property
+    def move_names(self) -> List[str]:
+        return self._move_names
 
     async def _get(self, path: str) -> Any:
         if path in self._cache:
@@ -129,8 +139,10 @@ class PokeAPI:
         try:
             data = await self._get("pokemon?limit=100000")
             self._all_names = [entry["name"] for entry in data["results"]]
+            moves = await self._get("move?limit=100000")
+            self._move_names = [entry["name"] for entry in moves["results"]]
         except PokeAPIError:
-            self._all_names = []  # autocomplete degrades gracefully
+            pass  # autocomplete degrades gracefully
 
     async def get_pokemon(self, raw_name: str) -> Dict[str, Any]:
         """Fetch a pokemon, falling back to the species' default form."""
@@ -149,6 +161,9 @@ class PokeAPI:
 
     async def get_type(self, type_name: str) -> Dict[str, Any]:
         return await self._get(f"type/{type_name}")
+
+    async def get_move(self, raw_name: str) -> Dict[str, Any]:
+        return await self._get(f"move/{normalize_name(raw_name)}")
 
     async def get_ability(self, ability_name: str) -> Dict[str, Any]:
         return await self._get(f"ability/{ability_name}")

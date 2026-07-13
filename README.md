@@ -1,11 +1,16 @@
-# Pokémon VGC Discord Bot
+# Pokémon Champions VGC Discord Bot
 
-A Discord bot for fast, clean Pokémon lookups aimed at VGC players. All stat
-math uses **level 50** and **Pokémon Champions' Stat Point (SP) system**:
-no IVs, 66 SP total with a 32 SP cap per stat (1 SP = +1 before the
-alignment multiplier), and Stat Alignments in place of natures
-(×0.9 / ×1.0 / ×1.1). Data comes from [PokéAPI](https://pokeapi.co/) and is
-cached in memory, so repeat lookups are instant.
+A Discord bot for fast, clean Pokémon lookups built for **Pokémon
+Champions**, the current competitive game. All stat math uses **level 50**
+and Champions' **Stat Point (SP) system**: no IVs, 66 SP total with a 32 SP
+cap per stat (1 SP = +1 before the alignment multiplier), and Stat
+Alignments in place of natures (×0.9 / ×1.0 / ×1.1).
+
+The bot auto-detects the current Champions VGC regulation from
+[Smogon's usage stats](https://www.smogon.com/stats/) and restricts
+lookups and autocomplete to mons actually in that format. Pokémon data
+comes from [PokéAPI](https://pokeapi.co/) and is cached in memory, so
+repeat lookups are instant.
 
 ## Commands
 
@@ -15,8 +20,10 @@ cached in memory, so repeat lookups are instant.
 | `/speed <pokemon>` | Level-50 speed tiers: min, neutral, max SP, Choice Scarf, Tailwind |
 | `/weak <pokemon>` | Defensive type matchups: 4x/2x weaknesses, resists, immunities |
 | `/bulk <pokemon>` | Level-50 HP / Defense / Sp. Def ranges (0 SP → 32 SP) |
-| `/usage <pokemon>` | Smogon VGC usage: rank, items, abilities, moves, spreads, Tera types, teammates |
-| `/compare <a> <b>` | Side-by-side level-50 speed tiers with an "who outspeeds" verdict |
+| `/usage <pokemon>` | Champions ranked usage: rank, items, abilities, moves, spreads, teammates |
+| `/compare <a> <b>` | Side-by-side level-50 speed tiers with a "who outspeeds" verdict |
+| `/coverage <t1> [t2-t4]` | Offensive coverage vs the 18-type chart, plus which top meta mons resist all of it |
+| `/damage <atk> <move> <def>` | Quick level-50 damage calc: ranges + KO verdicts vs 0 SP and max bulk |
 
 Every command has **autocomplete** — start typing and pick from the list.
 Common shorthand also works (`landorus-t`, `rotom-w`, `urshifu-rapid`, ...).
@@ -57,18 +64,23 @@ Common shorthand also works (`landorus-t`, `rotom-w`, `urshifu-rapid`, ...).
 ```
 bot.py            entry point + slash commands
 vgc/pokeapi.py    async PokéAPI client, caching, name aliases
-vgc/smogon.py     Smogon usage-stats client (auto-detects latest month/format)
+vgc/smogon.py     Champions usage-stats client (auto-detects latest month/regulation)
 vgc/calc.py       level-50 stat math for the Champions SP system
-vgc/typechart.py  defensive type-matchup math
+vgc/typechart.py  type-matchup math (defensive and offensive)
+vgc/damage.py     simplified level-50 damage formula
 vgc/embeds.py     Discord embed builders
 ```
 
-`/usage` automatically uses the newest month and the newest VGC regulation
-published on [smogon.com/stats](https://www.smogon.com/stats/), at the highest
-rating cutoff available. The download happens once at startup (in the
-background) and is cached until the bot restarts.
+The bot automatically uses the newest month and the newest Champions VGC
+regulation published on [smogon.com/stats](https://www.smogon.com/stats/)
+(currently Reg M-B), at the highest rating cutoff available. The download
+happens once at startup (in the background) and is cached until the bot
+restarts.
 
-## Ideas for later
+## Known limits
 
-- Damage calc shortcuts
-- `/coverage <type> ...` — offensive coverage checker
+- `/damage` ignores items, abilities, weather, screens and crits — it's a
+  quick sanity check, not a full calculator.
+- Brand-new Champions Mega Evolutions that PokéAPI doesn't know yet can't
+  be looked up with `/dex`-style commands, but `/usage` still works for
+  them (that data comes straight from Smogon).

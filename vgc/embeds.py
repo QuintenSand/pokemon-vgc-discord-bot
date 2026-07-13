@@ -189,6 +189,101 @@ def compare_embed(pokemon_a: dict, pokemon_b: dict) -> discord.Embed:
     return embed
 
 
+def coverage_embed(
+    attack_types: List[str],
+    single_type_mults: Dict[str, float],
+    meta_resists: List[Tuple[str, float]],
+    meta_checked: int,
+    meta_label: str,
+) -> discord.Embed:
+    """Offensive coverage of a set of attacking types."""
+    embed = discord.Embed(
+        title="Coverage: " + " + ".join(t.title() for t in attack_types),
+        color=TYPE_COLORS.get(attack_types[0], 0x99AAB5),
+    )
+    groups = group_by_multiplier(single_type_mults)
+    buckets = [
+        (2.0, "Super effective vs"),
+        (1.0, "Neutral vs"),
+        (0.5, "Resisted by"),
+        (0.0, "No effect on"),
+    ]
+    for mult, label in buckets:
+        names = groups.get(mult)
+        if names:
+            embed.add_field(
+                name=label,
+                value=", ".join(t.title() for t in sorted(names)),
+                inline=False,
+            )
+
+    if meta_resists:
+        mult_label = {0.5: "½x", 0.25: "¼x", 0.0: "0x"}
+        lines = [
+            f"{name} ({mult_label.get(mult, f'{mult:g}x')})"
+            for name, mult in meta_resists
+        ]
+        embed.add_field(
+            name=f"Top meta mons that resist all of it",
+            value="\n".join(lines),
+            inline=False,
+        )
+    else:
+        embed.add_field(
+            name="Meta check",
+            value=f"Nothing in the top {meta_checked} resists this coverage.",
+            inline=False,
+        )
+    embed.set_footer(
+        text=f"Meta check vs top {meta_checked} of {meta_label} · abilities ignored"
+    )
+    return embed
+
+
+def damage_embed(
+    attacker: dict,
+    defender: dict,
+    move_display: str,
+    move_info: Dict,
+    scenarios: List[Tuple[str, Tuple[int, int], int, str]],
+) -> discord.Embed:
+    """Damage calc result. scenarios: (label, (min,max), defender_hp, verdict)."""
+    eff = move_info["effectiveness"]
+    eff_note = {4.0: "4x super effective", 2.0: "2x super effective",
+                1.0: "neutral", 0.5: "resisted (½x)", 0.25: "resisted (¼x)",
+                0.0: "immune (0x)"}.get(eff, f"{eff:g}x")
+    parts = [
+        move_info["type"].title(),
+        f"{move_info['power']} BP",
+        move_info["damage_class"].title(),
+    ]
+    if move_info["stab"]:
+        parts.append("STAB")
+    if move_info["spread"]:
+        parts.append("spread (x0.75)")
+    if move_info["hits"] != "1":
+        parts.append(f"x{move_info['hits']} hits")
+
+    embed = discord.Embed(
+        title=f"{display_name(attacker['name'])} {move_display} vs {display_name(defender['name'])}",
+        description=" · ".join(parts) + f" — **{eff_note}**",
+        color=TYPE_COLORS.get(move_info["type"], 0x99AAB5),
+    )
+    embed.set_thumbnail(url=_sprite(defender))
+    for label, (dmg_min, dmg_max), hp, verdict in scenarios:
+        pct_min, pct_max = dmg_min / hp * 100, dmg_max / hp * 100
+        embed.add_field(
+            name=label,
+            value=f"`{dmg_min}–{dmg_max}` ({pct_min:.1f}–{pct_max:.1f}%) — **{verdict}**",
+            inline=False,
+        )
+    embed.set_footer(
+        text=f"Attacker: {MAX_SP_PER_STAT} SP, +alignment · "
+        "no items/abilities/weather/crits · Lv. 50"
+    )
+    return embed
+
+
 def bulk_embed(pokemon: dict) -> discord.Embed:
     """Quick defensive reference: HP/Def/SpD spreads at level 50."""
     stats = _base_stats(pokemon)

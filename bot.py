@@ -1,12 +1,16 @@
-"""Pokemon VGC Discord bot — fast, clean lookups for VGC players.
+"""Pokemon Champions VGC Discord bot — fast, clean lookups for the current
+competitive format. Stat math uses Champions' SP system; lookups are
+restricted to mons seen in the current ranked regulation.
 
 Commands:
-  /dex <pokemon>       overview: types, abilities, base stats
-  /speed <pokemon>     level-50 speed tiers (min/max/scarf/tailwind)
-  /weak <pokemon>      defensive type matchups
-  /bulk <pokemon>      level-50 HP/Def/SpD ranges
-  /usage <pokemon>     Smogon VGC usage: items, moves, spreads, Tera, teammates
-  /compare <a> <b>     side-by-side level-50 speed comparison
+  /dex <pokemon>            overview: types, abilities, base stats
+  /speed <pokemon>          level-50 speed tiers (min/max/scarf/tailwind)
+  /weak <pokemon>           defensive type matchups
+  /bulk <pokemon>           level-50 HP/Def/SpD ranges
+  /usage <pokemon>          Smogon usage: items, moves, spreads, teammates
+  /compare <a> <b>          side-by-side level-50 speed comparison
+  /coverage <t1> [t2-t4]    offensive coverage vs the type chart + meta
+  /damage <atk> <move> <def> quick level-50 damage calc with KO verdicts
 """
 
 import asyncio
@@ -19,9 +23,11 @@ from discord import app_commands
 from dotenv import load_dotenv
 
 from vgc import embeds
+from vgc.calc import MAX_SP_PER_STAT, hp_at_50, stat_at_50
+from vgc.damage import SPREAD_TARGETS, damage_range, ko_verdict
 from vgc.pokeapi import NotFoundError, PokeAPI, PokeAPIError, display_name, normalize_name
 from vgc.smogon import SmogonError, SmogonStats, squash
-from vgc.typechart import defensive_multipliers
+from vgc.typechart import ALL_TYPES, best_multiplier, defensive_multipliers, offensive_multiplier
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO)
@@ -69,6 +75,12 @@ bot = VGCBot()
 async def pokemon_autocomplete(
     interaction: discord.Interaction, current: str
 ) -> List[app_commands.Choice[str]]:
+    """Suggest mons from the current Champions format (falls back to the
+    full dex before the roster has loaded)."""
+    if bot.smogon.roster:
+        query = squash(current)
+        matches = [n for n in bot.smogon.roster if query in squash(n)][:25]
+        return [app_commands.Choice(name=n, value=n) for n in matches]
     query = normalize_name(current) if current else ""
     names = bot.api.all_names
     if query:
@@ -81,7 +93,14 @@ async def pokemon_autocomplete(
 
 
 async def fetch_or_report(interaction: discord.Interaction, name: str) -> Optional[dict]:
-    """Fetch a pokemon; on failure send a friendly message and return None."""
+    """Fetch a Champions-legal pokemon; on failure send a friendly message
+    and return None."""
+    if not bot.smogon.in_roster(name):
+        await interaction.followup.send(
+            f"**{name}** isn't in the current Pokémon Champions format "
+            f"({bot.smogon.meta.get('format', 'current regulation')})."
+        )
+        return None
     try:
         return await bot.api.get_pokemon(name)
     except NotFoundError:
@@ -161,7 +180,7 @@ async def usage_autocomplete(
     return [app_commands.Choice(name=n, value=n) for n in matches]
 
 
-@bot.tree.command(name="usage", description="Smogon VGC usage: items, moves, spreads, Tera types, teammates")
+@bot.tree.command(name="usage", description="Champions ranked usage: items, abilities, moves, spreads, teammates")
 @app_commands.describe(pokemon="Which Pokémon to look up")
 @app_commands.autocomplete(pokemon=usage_autocomplete)
 async def usage(interaction: discord.Interaction, pokemon: str) -> None:
@@ -206,6 +225,147 @@ async def compare(interaction: discord.Interaction, first: str, second: str) -> 
     if data_b is None:
         return
     await interaction.followup.send(embed=embeds.compare_embed(data_a, data_b))
+
+
+TYPE_CHOICES = [app_commands.Choice(name=t.title(), value=t) for t in ALL_TYPES]
+META_CHECK_TOP = 40
+
+
+async def _meta_types(name: str) -> Optional[List[str]]:
+    """Types of a smogon-named meta mon; None if PokeAPI doesn't know it
+    (e.g. brand-new Champions megas)."""
+    try:
+        data = await bot.api.get_pokemon(name)
+        return [t["type"]["name"] for t in data["types"]]
+    except Exception:
+        return None
+
+
+@bot.tree.command(name="coverage", description="How well 1-4 attacking types cover the type chart and the current meta")
+@app_commands.describe(type1="First attacking type", type2="Second attacking type",
+                       type3="Third attacking type", type4="Fourth attacking type")
+@app_commands.choices(type1=TYPE_CHOICES, type2=TYPE_CHOICES, type3=TYPE_CHOICES, type4=TYPE_CHOICES)
+async def coverage(
+    interaction: discord.Interaction,
+    type1: str,
+    type2: Optional[str] = None,
+    type3: Optional[str] = None,
+    type4: Optional[str] = None,
+) -> None:
+    await interaction.response.defer()
+    attack_types = list(dict.fromkeys(t for t in (type1, type2, type3, type4) if t))
+    try:
+        type_datas = [await bot.api.get_type(t) for t in attack_types]
+    except (PokeAPIError, asyncio.TimeoutError, OSError):
+        log.exception("Type lookup failed for coverage")
+        await interaction.followup.send(
+            "PokéAPI seems to be having trouble right now — try again in a moment."
+        )
+        return
+
+    single_mults = {t: best_multiplier(type_datas, [t]) for t in ALL_TYPES}
+
+    meta_resists: List = []
+    meta_names = bot.smogon.names_by_usage[:META_CHECK_TOP]
+    if meta_names:
+        types_per_mon = await asyncio.gather(*(_meta_types(n) for n in meta_names))
+        for name, mon_types in zip(meta_names, types_per_mon):
+            if mon_types is None:
+                continue
+            mult = best_multiplier(type_datas, mon_types)
+            if mult < 1:
+                meta_resists.append((name, mult))
+    await interaction.followup.send(
+        embed=embeds.coverage_embed(
+            attack_types, single_mults, meta_resists, len(meta_names),
+            bot.smogon.meta.get("format", "the current meta"),
+        )
+    )
+
+
+async def move_autocomplete(
+    interaction: discord.Interaction, current: str
+) -> List[app_commands.Choice[str]]:
+    query = normalize_name(current) if current else ""
+    names = bot.api.move_names
+    starts = [n for n in names if n.startswith(query)]
+    contains = [n for n in names if query in n and not n.startswith(query)]
+    matches = (starts + contains)[:25]
+    return [app_commands.Choice(name=display_name(n), value=n) for n in matches]
+
+
+@bot.tree.command(name="damage", description="Quick level-50 damage calc (max-SP attacker, no items/abilities)")
+@app_commands.describe(attacker="Attacking Pokémon", move="The move used", defender="Defending Pokémon")
+@app_commands.autocomplete(attacker=pokemon_autocomplete, defender=pokemon_autocomplete)
+@app_commands.autocomplete(move=move_autocomplete)
+async def damage(interaction: discord.Interaction, attacker: str, move: str, defender: str) -> None:
+    await interaction.response.defer()
+    atk_data = await fetch_or_report(interaction, attacker)
+    if atk_data is None:
+        return
+    def_data = await fetch_or_report(interaction, defender)
+    if def_data is None:
+        return
+    try:
+        move_data = await bot.api.get_move(move)
+    except NotFoundError:
+        await interaction.followup.send(f"Couldn't find a move called **{move}**.")
+        return
+    except (PokeAPIError, asyncio.TimeoutError, OSError):
+        log.exception("Move lookup failed for %s", move)
+        await interaction.followup.send(
+            "PokéAPI seems to be having trouble right now — try again in a moment."
+        )
+        return
+
+    damage_class = move_data["damage_class"]["name"]
+    power = move_data.get("power")
+    if damage_class == "status" or not power:
+        await interaction.followup.send(
+            f"**{display_name(move_data['name'])}** has no base power to calc "
+            "(status or fixed-damage move)."
+        )
+        return
+
+    move_type = move_data["type"]["name"]
+    atk_types = [t["type"]["name"] for t in atk_data["types"]]
+    def_types = [t["type"]["name"] for t in def_data["types"]]
+    type_data = await bot.api.get_type(move_type)
+    effectiveness = offensive_multiplier(type_data, def_types)
+
+    atk_stats = {s["stat"]["name"]: s["base_stat"] for s in atk_data["stats"]}
+    def_stats = {s["stat"]["name"]: s["base_stat"] for s in def_data["stats"]}
+    atk_base = atk_stats["attack" if damage_class == "physical" else "special-attack"]
+    def_key = "defense" if damage_class == "physical" else "special-defense"
+    attack_stat = stat_at_50(atk_base, MAX_SP_PER_STAT, 1.1)
+
+    meta = move_data.get("meta") or {}
+    hits_min = meta.get("min_hits") or 1
+    hits_max = meta.get("max_hits") or 1
+    spread = move_data["target"]["name"] in SPREAD_TARGETS
+    stab = move_type in atk_types
+
+    scenarios = []
+    for label, hp, defense in (
+        ("vs 0 SP bulk (neutral)", hp_at_50(def_stats["hp"]),
+         stat_at_50(def_stats[def_key])),
+        (f"vs {MAX_SP_PER_STAT} HP / {MAX_SP_PER_STAT} {'Def' if def_key == 'defense' else 'SpD'} SP (+alignment)",
+         hp_at_50(def_stats["hp"], MAX_SP_PER_STAT),
+         stat_at_50(def_stats[def_key], MAX_SP_PER_STAT, 1.1)),
+    ):
+        dmg = damage_range(power, attack_stat, defense, stab, effectiveness,
+                           spread, hits_min, hits_max)
+        scenarios.append((label, dmg, hp, ko_verdict(dmg[0], dmg[1], hp)))
+
+    move_info = {
+        "type": move_type, "power": power, "damage_class": damage_class,
+        "stab": stab, "spread": spread, "effectiveness": effectiveness,
+        "hits": str(hits_max) if hits_min == hits_max else f"{hits_min}–{hits_max}",
+    }
+    await interaction.followup.send(
+        embed=embeds.damage_embed(atk_data, def_data, display_name(move_data["name"]),
+                                  move_info, scenarios)
+    )
 
 
 def main() -> None:
