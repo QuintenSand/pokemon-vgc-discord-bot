@@ -4,7 +4,7 @@ from typing import Dict, List, Tuple
 
 import discord
 
-from .calc import hp_at_50, speed_tiers, stat_at_50
+from .calc import MAX_SP_PER_STAT, TOTAL_SP, hp_at_50, speed_tiers, stat_at_50
 from .pokeapi import display_name
 from .typechart import group_by_multiplier
 
@@ -85,8 +85,8 @@ def dex_embed(pokemon: dict) -> discord.Embed:
 
     base_speed = stats["speed"]
     embed.set_footer(
-        text=f"Lv. 50 speed: {stat_at_50(base_speed, 31, 0, 1.0)} neutral / "
-        f"{stat_at_50(base_speed, 31, 252, 1.1)} max — try /speed for tiers"
+        text=f"Lv. 50 speed: {stat_at_50(base_speed)} neutral / "
+        f"{stat_at_50(base_speed, MAX_SP_PER_STAT, 1.1)} max — try /speed for tiers"
     )
     return embed
 
@@ -101,6 +101,7 @@ def speed_embed(pokemon: dict) -> discord.Embed:
     embed.set_thumbnail(url=_sprite(pokemon))
     lines = [f"`{value:>3}` {label}" for label, value in speed_tiers(base_speed)]
     embed.add_field(name="Benchmarks", value="\n".join(lines), inline=False)
+    embed.set_footer(text="Champions SP system (no IVs; alignments = natures)")
     return embed
 
 
@@ -172,8 +173,8 @@ def compare_embed(pokemon_a: dict, pokemon_b: dict) -> discord.Embed:
         verdict = f"Speed tie at equal investment (base {base_a})."
     else:
         fast, slow = (name_a, name_b) if base_a > base_b else (name_b, name_a)
-        fast_max = stat_at_50(max(base_a, base_b), 31, 252, 1.1)
-        slow_max = stat_at_50(min(base_a, base_b), 31, 252, 1.1)
+        fast_max = stat_at_50(max(base_a, base_b), MAX_SP_PER_STAT, 1.1)
+        slow_max = stat_at_50(min(base_a, base_b), MAX_SP_PER_STAT, 1.1)
         verdict = f"**{fast}** outspeeds **{slow}** at equal investment ({fast_max} vs {slow_max} at max)."
 
     embed = discord.Embed(
@@ -197,11 +198,13 @@ def bulk_embed(pokemon: dict) -> discord.Embed:
     )
     embed.set_thumbnail(url=_sprite(pokemon))
 
+    max_sp = MAX_SP_PER_STAT
     rows: List[Tuple[str, str]] = [
-        ("HP", f"`{hp_at_50(stats['hp'], 31, 0)}` (0 EV) → `{hp_at_50(stats['hp'], 31, 252)}` (252 EV)"),
-        ("Defense", f"`{stat_at_50(stats['defense'], 31, 0, 1.0)}` (0 EV) → `{stat_at_50(stats['defense'], 31, 252, 1.1)}` (252 EV, +nature)"),
-        ("Sp. Def", f"`{stat_at_50(stats['special-defense'], 31, 0, 1.0)}` (0 EV) → `{stat_at_50(stats['special-defense'], 31, 252, 1.1)}` (252 EV, +nature)"),
+        ("HP", f"`{hp_at_50(stats['hp'])}` (0 SP) → `{hp_at_50(stats['hp'], max_sp)}` ({max_sp} SP)"),
+        ("Defense", f"`{stat_at_50(stats['defense'])}` (0 SP) → `{stat_at_50(stats['defense'], max_sp, 1.1)}` ({max_sp} SP, +alignment)"),
+        ("Sp. Def", f"`{stat_at_50(stats['special-defense'])}` (0 SP) → `{stat_at_50(stats['special-defense'], max_sp, 1.1)}` ({max_sp} SP, +alignment)"),
     ]
     for name, value in rows:
         embed.add_field(name=name, value=value, inline=False)
+    embed.set_footer(text=f"Champions SP system: {TOTAL_SP} SP total, max {max_sp} per stat")
     return embed

@@ -1,18 +1,20 @@
 # Pokémon VGC Discord Bot
 
 A Discord bot for fast, clean Pokémon lookups aimed at VGC players. All stat
-math uses **level 50** (the VGC standard). Data comes from
-[PokéAPI](https://pokeapi.co/) and is cached in memory, so repeat lookups are
-instant.
+math uses **level 50** and **Pokémon Champions' Stat Point (SP) system**:
+no IVs, 66 SP total with a 32 SP cap per stat (1 SP = +1 before the
+alignment multiplier), and Stat Alignments in place of natures
+(×0.9 / ×1.0 / ×1.1). Data comes from [PokéAPI](https://pokeapi.co/) and is
+cached in memory, so repeat lookups are instant.
 
 ## Commands
 
 | Command | What it shows |
 |---|---|
 | `/dex <pokemon>` | Types, abilities (incl. hidden) and base stats with bars |
-| `/speed <pokemon>` | Level-50 speed tiers: min, neutral, max, Choice Scarf, Tailwind |
+| `/speed <pokemon>` | Level-50 speed tiers: min, neutral, max SP, Choice Scarf, Tailwind |
 | `/weak <pokemon>` | Defensive type matchups: 4x/2x weaknesses, resists, immunities |
-| `/bulk <pokemon>` | Level-50 HP / Defense / Sp. Def ranges (0 EV → 252 EV) |
+| `/bulk <pokemon>` | Level-50 HP / Defense / Sp. Def ranges (0 SP → 32 SP) |
 | `/usage <pokemon>` | Smogon VGC usage: rank, items, abilities, moves, spreads, Tera types, teammates |
 | `/compare <a> <b>` | Side-by-side level-50 speed tiers with an "who outspeeds" verdict |
 
@@ -56,7 +58,7 @@ Common shorthand also works (`landorus-t`, `rotom-w`, `urshifu-rapid`, ...).
 bot.py            entry point + slash commands
 vgc/pokeapi.py    async PokéAPI client, caching, name aliases
 vgc/smogon.py     Smogon usage-stats client (auto-detects latest month/format)
-vgc/calc.py       level-50 stat math (speed tiers, bulk ranges)
+vgc/calc.py       level-50 stat math for the Champions SP system
 vgc/typechart.py  defensive type-matchup math
 vgc/embeds.py     Discord embed builders
 ```

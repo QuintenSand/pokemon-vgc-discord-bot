@@ -1,49 +1,48 @@
-"""Level-50 stat math (the VGC standard)."""
+"""Level-50 stat math for Pokemon Champions' Stat Point (SP) system.
+
+Champions removes IVs (every mon behaves like a perfect 31-IV, level-50
+pokemon) and replaces EVs with Stat Points: 66 SP total, at most 32 per
+stat, and 1 SP adds +1 to the stat before the alignment multiplier.
+Stat Alignments are Champions' natures: x0.9 / x1.0 / x1.1.
+
+    non-HP: floor((base + 20 + SP) * alignment)
+    HP:     base + 75 + SP
+"""
 
 import math
-from typing import Dict, List, Tuple
+from typing import List, Tuple
 
 LEVEL = 50
+MAX_SP_PER_STAT = 32
+TOTAL_SP = 66
 
 
-def stat_at_50(base: int, iv: int, ev: int, nature: float) -> int:
-    """Non-HP stat at level 50."""
-    inner = math.floor((2 * base + iv + ev // 4) * LEVEL / 100) + 5
-    return math.floor(inner * nature)
+def stat_at_50(base: int, sp: int = 0, alignment: float = 1.0) -> int:
+    """Non-HP stat at level 50 under the Champions SP system."""
+    return math.floor((base + 20 + sp) * alignment)
 
 
-def hp_at_50(base: int, iv: int = 31, ev: int = 0) -> int:
+def hp_at_50(base: int, sp: int = 0) -> int:
     if base == 1:  # Shedinja
         return 1
-    return math.floor((2 * base + iv + ev // 4) * LEVEL / 100) + LEVEL + 10
+    return base + 75 + sp
 
 
 def speed_tiers(base_speed: int) -> List[Tuple[str, int]]:
-    """The speed benchmarks VGC players actually care about, at level 50."""
-    min_speed = stat_at_50(base_speed, 0, 0, 0.9)
-    neutral_0 = stat_at_50(base_speed, 31, 0, 1.0)
-    neutral_252 = stat_at_50(base_speed, 31, 252, 1.0)
-    plus_252 = stat_at_50(base_speed, 31, 252, 1.1)
+    """The speed benchmarks VGC players care about, at level 50.
+
+    With IVs gone, the Trick Room floor is just 0 SP with a minus
+    alignment — there is no 0-IV dump anymore.
+    """
+    min_speed = stat_at_50(base_speed, 0, 0.9)
+    neutral_0 = stat_at_50(base_speed, 0, 1.0)
+    neutral_max = stat_at_50(base_speed, MAX_SP_PER_STAT, 1.0)
+    plus_max = stat_at_50(base_speed, MAX_SP_PER_STAT, 1.1)
     return [
-        ("Min (0 IV, 0 EV, -nature)", min_speed),
-        ("Neutral, 0 EV", neutral_0),
-        ("Neutral, 252 EV", neutral_252),
-        ("+Nature, 252 EV", plus_252),
-        ("+Nature, 252 EV + Scarf", math.floor(plus_252 * 1.5)),
-        ("+Nature, 252 EV + Tailwind", plus_252 * 2),
+        ("Min (0 SP, -alignment)", min_speed),
+        ("Neutral, 0 SP", neutral_0),
+        (f"Neutral, {MAX_SP_PER_STAT} SP", neutral_max),
+        (f"+Alignment, {MAX_SP_PER_STAT} SP", plus_max),
+        (f"+Alignment, {MAX_SP_PER_STAT} SP + Scarf", math.floor(plus_max * 1.5)),
+        (f"+Alignment, {MAX_SP_PER_STAT} SP + Tailwind", plus_max * 2),
     ]
-
-
-def stat_ranges_at_50(base_stats: Dict[str, int]) -> Dict[str, Tuple[int, int]]:
-    """(min, max) for each stat at level 50: min = 0 EV/31 IV neutral-ish floor,
-    max = 252 EV, 31 IV with beneficial nature (HP has no nature)."""
-    ranges: Dict[str, Tuple[int, int]] = {}
-    for stat, base in base_stats.items():
-        if stat == "hp":
-            ranges[stat] = (hp_at_50(base, 31, 0), hp_at_50(base, 31, 252))
-        else:
-            ranges[stat] = (
-                stat_at_50(base, 31, 0, 1.0),
-                stat_at_50(base, 31, 252, 1.1),
-            )
-    return ranges
