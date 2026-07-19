@@ -6,6 +6,7 @@ import discord
 
 from .calc import MAX_SP_PER_STAT, TOTAL_SP, hp_at_50, speed_tiers, stat_at_50
 from .pokeapi import display_name
+from .teamcheck import danger_ranking, weighted_score
 from .typechart import group_by_multiplier
 
 TYPE_COLORS = {
@@ -295,11 +296,11 @@ def team_embed(
     shaky = [r for r in results if r["status"] == "shaky"]
     problems = [r for r in results if r["status"] == "problem"]
 
-    score = len(covered) + 0.5 * len(shaky)
+    score = weighted_score(results)
     total = len(results)
-    if total and score / total >= 0.75:
+    if score >= 0.75:
         color, grade = 0x57F287, "Solid"
-    elif total and score / total >= 0.5:
+    elif score >= 0.5:
         color, grade = 0xFEE75C, "Decent"
     else:
         color, grade = 0xED4245, "Risky"
@@ -307,8 +308,9 @@ def team_embed(
     embed = discord.Embed(
         title="Team check: " + " / ".join(team_names),
         description=(
-            f"**{grade}** — fully covers **{len(covered)}/{total}** of the "
-            f"most-used mons in {meta_label}."
+            f"**{grade}** — **{score * 100:.0f}%** usage-weighted coverage of "
+            f"the top {total} mons in {meta_label} "
+            f"({len(covered)}/{total} fully covered)."
         ),
         color=color,
     )
@@ -327,6 +329,43 @@ def team_embed(
     embed.set_footer(
         text="Covered = SE hit + switch-in never hit SE by its usual moves + "
         "faster mon. Offense from STAB types · abilities/items ignored"
+    )
+    return embed
+
+
+def threats_embed(
+    team_names: List[str],
+    results: List[Dict],
+    meta_label: str,
+    max_shown: int = 10,
+) -> discord.Embed:
+    """The meta mons a team most needs to respect at team preview,
+    ranked by usage x how badly the team loses to them."""
+    dangers = danger_ranking(results)
+    embed = discord.Embed(
+        title="Biggest threats to: " + " / ".join(team_names),
+        color=0xED4245 if dangers else 0x57F287,
+    )
+    if not dangers:
+        embed.description = (
+            f"Nothing in the top {len(results)} of {meta_label} is a real "
+            "problem — every checked mon is covered. Nice team!"
+        )
+        return embed
+
+    status_emoji = {"problem": "❌", "shaky": "⚠️"}
+    lines = []
+    for r in dangers[:max_shown]:
+        lines.append(
+            f"{status_emoji[r['status']]} **{r['name']}** "
+            f"(#{r['rank']}, {r['usage']:.1f}% usage) — {', '.join(r['gaps'])}"
+        )
+    embed.description = "\n".join(lines)
+    if len(dangers) > max_shown:
+        embed.description += f"\n… and {len(dangers) - max_shown} more"
+    embed.set_footer(
+        text=f"Ranked by usage x severity · top {len(results)} of {meta_label} · "
+        "abilities/items ignored"
     )
     return embed
 

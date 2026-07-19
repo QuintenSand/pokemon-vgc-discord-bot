@@ -12,6 +12,7 @@ Commands:
   /coverage <t1> [t2-t4]    offensive coverage vs the type chart + meta
   /damage <atk> <move> <def> quick level-50 damage calc with KO verdicts
   /team <p1..p6>            team matchup check vs the top meta mons
+  /threats <p1..p6>         which meta mons your team should fear most
 """
 
 import asyncio
@@ -370,6 +371,62 @@ async def damage(interaction: discord.Interaction, attacker: str, move: str, def
 
 
 TEAM_CHECK_THREATS = 15
+THREATS_CHECK_THREATS = 25
+
+
+def _build_threats(count: int) -> List[dict]:
+    threats = []
+    for threat_name in bot.smogon.names_by_usage[:count]:
+        entry = bot.smogon.lookup(threat_name)
+        if entry is None:
+            continue
+        threats.append({
+            "name": threat_name,
+            # top 4 moves ~ one real set; using all 6 overstates its coverage
+            "moves": [m for m, _ in entry["moves"][:4]],
+            "usage": entry["usage"],
+            "rank": entry["rank"],
+        })
+    return threats
+
+
+async def _analyze_user_team(
+    interaction: discord.Interaction, raw_names: List[str], threat_count: int
+) -> Optional[tuple]:
+    """Shared /team + /threats pipeline: load stats, fetch the team,
+    analyze the top threats. None if anything was already reported."""
+    names = list(dict.fromkeys(n for n in raw_names if n))
+    try:
+        await bot.smogon.ensure_loaded()
+    except (SmogonError, asyncio.TimeoutError, OSError):
+        log.exception("Loading Smogon stats failed")
+        await interaction.followup.send(
+            "Couldn't reach Smogon's usage stats right now — try again in a bit."
+        )
+        return None
+
+    members = []
+    for name in names:
+        data = await fetch_or_report(interaction, name)
+        if data is None:
+            return None
+        members.append(data)
+
+    try:
+        results = await teamcheck.analyze_team(
+            bot.api, members, _build_threats(threat_count)
+        )
+    except (PokeAPIError, asyncio.TimeoutError, OSError):
+        log.exception("Team analysis failed")
+        await interaction.followup.send(
+            "PokéAPI seems to be having trouble right now — try again in a moment."
+        )
+        return None
+    if not results:
+        await interaction.followup.send("Couldn't analyze any meta threats right now.")
+        return None
+    team_names = [display_name(m["name"]) for m in members]
+    return team_names, results
 
 
 @bot.tree.command(name="team", description="How well does your team match up into the current meta's top mons?")
@@ -392,48 +449,49 @@ async def team(
     pokemon6: Optional[str] = None,
 ) -> None:
     await interaction.response.defer()
-    names = list(dict.fromkeys(
-        n for n in (pokemon1, pokemon2, pokemon3, pokemon4, pokemon5, pokemon6) if n
-    ))
-    try:
-        await bot.smogon.ensure_loaded()
-    except (SmogonError, asyncio.TimeoutError, OSError):
-        log.exception("Loading Smogon stats failed")
-        await interaction.followup.send(
-            "Couldn't reach Smogon's usage stats right now — try again in a bit."
-        )
+    analyzed = await _analyze_user_team(
+        interaction,
+        [pokemon1, pokemon2, pokemon3, pokemon4, pokemon5, pokemon6],
+        TEAM_CHECK_THREATS,
+    )
+    if analyzed is None:
         return
-
-    members = []
-    for name in names:
-        data = await fetch_or_report(interaction, name)
-        if data is None:
-            return
-        members.append(data)
-
-    threats = []
-    for threat_name in bot.smogon.names_by_usage:
-        entry = bot.smogon.lookup(threat_name)
-        # top 4 moves ~ one real set; using all 6 overstates its coverage
-        moves = [m for m, _ in entry["moves"][:4]] if entry else []
-        threats.append({"name": threat_name, "moves": moves})
-        if len(threats) >= TEAM_CHECK_THREATS:
-            break
-
-    try:
-        results = await teamcheck.analyze_team(bot.api, members, threats)
-    except (PokeAPIError, asyncio.TimeoutError, OSError):
-        log.exception("Team analysis failed")
-        await interaction.followup.send(
-            "PokéAPI seems to be having trouble right now — try again in a moment."
-        )
-        return
-    if not results:
-        await interaction.followup.send("Couldn't analyze any meta threats right now.")
-        return
-    team_names = [display_name(m["name"]) for m in members]
+    team_names, results = analyzed
     await interaction.followup.send(
         embed=embeds.team_embed(team_names, results, bot.smogon.meta["format"])
+    )
+
+
+@bot.tree.command(name="threats", description="Which top meta mons does your team most need to watch out for?")
+@app_commands.describe(
+    pokemon1="Team member 1", pokemon2="Team member 2", pokemon3="Team member 3",
+    pokemon4="Team member 4", pokemon5="Team member 5", pokemon6="Team member 6",
+)
+@app_commands.autocomplete(
+    pokemon1=pokemon_autocomplete, pokemon2=pokemon_autocomplete,
+    pokemon3=pokemon_autocomplete, pokemon4=pokemon_autocomplete,
+    pokemon5=pokemon_autocomplete, pokemon6=pokemon_autocomplete,
+)
+async def threats(
+    interaction: discord.Interaction,
+    pokemon1: str,
+    pokemon2: str,
+    pokemon3: Optional[str] = None,
+    pokemon4: Optional[str] = None,
+    pokemon5: Optional[str] = None,
+    pokemon6: Optional[str] = None,
+) -> None:
+    await interaction.response.defer()
+    analyzed = await _analyze_user_team(
+        interaction,
+        [pokemon1, pokemon2, pokemon3, pokemon4, pokemon5, pokemon6],
+        THREATS_CHECK_THREATS,
+    )
+    if analyzed is None:
+        return
+    team_names, results = analyzed
+    await interaction.followup.send(
+        embed=embeds.threats_embed(team_names, results, bot.smogon.meta["format"])
     )
 
 

@@ -49,12 +49,13 @@ async def _damaging_move_types(
 
 async def analyze_threat(
     api: PokeAPI,
-    threat_name: str,
-    threat_moves: List[str],
+    threat_info: Dict[str, Any],
     team: List[dict],
 ) -> Optional[Dict[str, Any]]:
     """One meta threat vs the whole team. None if PokeAPI can't resolve it
     (brand-new Champions megas)."""
+    threat_name = threat_info["name"]
+    threat_moves = threat_info["moves"]
     try:
         threat = await api.get_pokemon(threat_name)
     except Exception:
@@ -91,7 +92,13 @@ async def analyze_threat(
     if not outspeeds:
         gaps.append("slower")
     status = COVERED if not gaps else (SHAKY if len(gaps) == 1 else PROBLEM)
-    return {"name": threat_name, "status": status, "gaps": gaps}
+    return {
+        "name": threat_name,
+        "status": status,
+        "gaps": gaps,
+        "usage": threat_info.get("usage", 0.0),
+        "rank": threat_info.get("rank", 0),
+    }
 
 
 async def analyze_team(
@@ -99,8 +106,38 @@ async def analyze_team(
     team: List[dict],
     threats: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """threats: [{'name': smogon_name, 'moves': [move display names]}]."""
+    """threats: [{'name', 'moves', 'usage', 'rank'}], most-used first."""
     results = await asyncio.gather(
-        *(analyze_threat(api, t["name"], t["moves"], team) for t in threats)
+        *(analyze_threat(api, t, team) for t in threats)
     )
     return [r for r in results if r is not None]
+
+
+_STATUS_VALUE = {COVERED: 1.0, SHAKY: 0.5, PROBLEM: 0.0}
+
+
+def weighted_score(results: List[Dict[str, Any]]) -> float:
+    """Coverage score in [0, 1], weighted by how often each threat is
+    actually used — dropping the ball vs a 50%-usage mon hurts far more
+    than vs a 5% one. Falls back to equal weights without usage data."""
+    total_weight = sum(r["usage"] for r in results)
+    if total_weight <= 0:
+        return (
+            sum(_STATUS_VALUE[r["status"]] for r in results) / len(results)
+            if results
+            else 0.0
+        )
+    return (
+        sum(_STATUS_VALUE[r["status"]] * r["usage"] for r in results) / total_weight
+    )
+
+
+def danger_ranking(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Non-covered threats, most dangerous first: usage share times how
+    badly the team loses to it."""
+    dangers = [r for r in results if r["status"] != COVERED]
+    return sorted(
+        dangers,
+        key=lambda r: r["usage"] * (1 - _STATUS_VALUE[r["status"]]),
+        reverse=True,
+    )
